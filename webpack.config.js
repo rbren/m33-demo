@@ -32,6 +32,7 @@ module.exports = {
       "http": false,
       "url": false,
       "stream": false,
+      "zlib": false,
       "fs": false,
       "timers": false,
     }

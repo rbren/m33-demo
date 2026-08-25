@@ -225,6 +225,25 @@ let parser = new Parser({
 });
 ```
 
+### Compression
+In Node, `parseURL` sends `Accept-Encoding: gzip, deflate, br` and transparently
+decompresses responses that come back with a matching `Content-Encoding`. Feeds
+compress very well, so this saves bandwidth for both you and the feed's host.
+
+Responses are decompressed based on the `Content-Encoding` header, so servers that
+compress regardless of `Accept-Encoding` are handled too. A response using an
+unsupported encoding rejects with `Unsupported Content-Encoding: <coding>`.
+
+To opt out, override the header:
+```js
+let parser = new Parser({
+  headers: {'Accept-Encoding': 'identity'},
+});
+```
+
+In the browser, compression is handled by the browser itself, so this header is
+not sent.
+
 ### Redirects
 By default, `parseURL` will follow up to five redirects. You can change this
 with `options.maxRedirects`.
