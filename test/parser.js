@@ -2,6 +2,7 @@
 
 var fs = require('fs');
 var HTTP = require('http');
+var Zlib = require('zlib');
 
 var Parser = require('../index.js');
 
@@ -237,6 +238,116 @@ describe('Parser', function() {
         done();
       })
     })
+  });
+
+  var itShouldParseCompressed = function(contentEncoding, compress) {
+    it('should parse URL with Content-Encoding: ' + contentEncoding, function(done) {
+      var INPUT_FILE = __dirname + '/input/reddit.rss';
+      var OUTPUT_FILE = __dirname + '/output/reddit.json';
+      var acceptEncoding = null;
+      var server = HTTP.createServer(function(req, res) {
+        acceptEncoding = req.headers['accept-encoding'];
+        compress(fs.readFileSync(INPUT_FILE), function(err, body) {
+          if (err) throw err;
+          res.setHeader('Content-Encoding', contentEncoding);
+          res.end(body);
+        });
+      });
+      server.listen(function() {
+        var url = 'http://localhost:' + server.address().port;
+        new Parser().parseURL(url, function(err, parsed) {
+          Expect(err).to.equal(null);
+          Expect(acceptEncoding).to.equal('gzip, deflate, br');
+          var expected = JSON.parse(fs.readFileSync(OUTPUT_FILE, 'utf8'));
+          Expect({feed: parsed}).to.deep.equal(expected);
+          server.close();
+          done();
+        });
+      });
+    });
+  };
+
+  itShouldParseCompressed('gzip', Zlib.gzip);
+  itShouldParseCompressed('deflate', Zlib.deflate);
+  itShouldParseCompressed('br', Zlib.brotliCompress);
+  itShouldParseCompressed('identity', function(buf, cb) { cb(null, buf); });
+  itShouldParseCompressed('gzip, br', function(buf, cb) {
+    Zlib.gzip(buf, function(err, gzipped) {
+      if (err) return cb(err);
+      Zlib.brotliCompress(gzipped, cb);
+    });
+  });
+
+  it('should use the response encoding for compressed responses', function(done) {
+    var INPUT_FILE = __dirname + '/input/encoding.rss';
+    var OUTPUT_FILE = __dirname + '/output/encoding.json';
+    var ENCODING = 'latin1';
+    var server = HTTP.createServer(function(req, res) {
+      res.setHeader('Content-Type', 'text/xml; charset=' + ENCODING);
+      res.setHeader('Content-Encoding', 'gzip');
+      res.end(Zlib.gzipSync(fs.readFileSync(INPUT_FILE)));
+    });
+    server.listen(function() {
+      var url = 'http://localhost:' + server.address().port;
+      new Parser().parseURL(url, function(err, parsed) {
+        Expect(err).to.equal(null);
+        var expected = JSON.parse(fs.readFileSync(OUTPUT_FILE, ENCODING));
+        Expect({feed: parsed}).to.deep.equal(expected);
+        server.close();
+        done();
+      });
+    });
+  });
+
+  it('should reject unsupported Content-Encoding', function(done) {
+    var server = HTTP.createServer(function(req, res) {
+      res.setHeader('Content-Encoding', 'compress');
+      res.end(fs.readFileSync(__dirname + '/input/reddit.rss'));
+    });
+    server.listen(function() {
+      var url = 'http://localhost:' + server.address().port;
+      new Parser().parseURL(url, function(err, parsed) {
+        Expect(err).to.not.equal(null);
+        Expect(err.message).to.equal('Unsupported Content-Encoding: compress');
+        server.close();
+        done();
+      });
+    });
+  });
+
+  it('should reject malformed compressed responses', function(done) {
+    var server = HTTP.createServer(function(req, res) {
+      res.setHeader('Content-Encoding', 'gzip');
+      res.end('this is not gzipped');
+    });
+    server.listen(function() {
+      var url = 'http://localhost:' + server.address().port;
+      new Parser().parseURL(url, function(err, parsed) {
+        Expect(err).to.not.equal(null);
+        Expect(err.message).to.not.contain('Non-whitespace before first tag');
+        server.close();
+        done();
+      });
+    });
+  });
+
+  it('should allow overriding the Accept-Encoding header', function(done) {
+    var acceptEncoding = null;
+    var server = HTTP.createServer(function(req, res) {
+      acceptEncoding = req.headers['accept-encoding'];
+      var file = fs.createReadStream(__dirname + '/input/reddit.rss', 'utf8');
+      file.pipe(res);
+    });
+    server.listen(function() {
+      var url = 'http://localhost:' + server.address().port;
+      var parser = new Parser({headers: {'Accept-Encoding': 'identity'}});
+      parser.parseURL(url, function(err, parsed) {
+        Expect(err).to.equal(null);
+        Expect(acceptEncoding).to.equal('identity');
+        server.close();
+        done();
+      });
+    });
   });
 
   it('should respect timeout option', function(done) {
